@@ -74,6 +74,15 @@ export class BrowserHandler {
     this._createdBrowserContextIds.delete(browserContextId);
   }
 
+  async ['Browser.setContextFingerprint']({browserContextId, fingerprint}) {
+    if (!this._enabled)
+      throw new Error('Browser domain is not enabled');
+    const browserContext = this._targetRegistry.browserContextForId(browserContextId);
+    if (!browserContext)
+      throw new Error(`Unknown browser context: ${browserContextId}`);
+    browserContext.setContextFingerprint(fingerprint);
+  }
+
   dispose() {
     helper.removeListeners(this._eventListeners);
     for (const [target, session] of this._attachedSessions)

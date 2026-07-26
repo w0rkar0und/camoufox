@@ -14,6 +14,12 @@ from browserforge.fingerprints import (
 
 from camoufox.pkgman import load_yaml
 from camoufox.webgl import sample_webgl
+from camoufox.coherence import (
+    CanonicalIdentity,
+    IdentitySource,
+    normalize_identity,
+    validate_identity,
+)
 
 # Load the browserforge.yaml file
 BROWSERFORGE_DATA = load_yaml('browserforge.yml')
@@ -590,94 +596,6 @@ def from_preset(preset: Dict, ff_version: Optional[str] = None) -> Dict[str, Any
     return config
 
 
-def _build_init_script(values: Dict[str, Any]) -> str:
-    """
-    Builds the JavaScript init script that calls per-context window.setXxx() functions.
-    These functions self-destruct after first call, so they must run via addInitScript.
-    """
-    import json as _json
-
-    lines = ['(function(v) {', '  var w = window;']
-
-    setters = [
-        ('fontSpacingSeed', 'setFontSpacingSeed', '{val}'),
-        ('audioFingerprintSeed', 'setAudioFingerprintSeed', '{val}'),
-        ('canvasSeed', 'setCanvasSeed', '{val}'),
-        ('navigatorPlatform', 'setNavigatorPlatform', '{val}'),
-        ('navigatorOscpu', 'setNavigatorOscpu', '{val}'),
-        ('navigatorUserAgent', 'setNavigatorUserAgent', '{val}'),
-        ('hardwareConcurrency', 'setNavigatorHardwareConcurrency', '{val}'),
-        ('webglVendor', 'setWebGLVendor', '{val}'),
-        ('webglRenderer', 'setWebGLRenderer', '{val}'),
-    ]
-
-    for key, fn_name, _template in setters:
-        val = values.get(key)
-        if val is not None:
-            js_val = _json.dumps(val)
-            lines.append(
-                f'  if (typeof w.{fn_name} === "function") w.{fn_name}({js_val});'
-            )
-
-    # Screen dimensions (requires width + height together)
-    sw = values.get('screenWidth')
-    sh = values.get('screenHeight')
-    if sw and sh:
-        lines.append(
-            f'  if (typeof w.setScreenDimensions === "function") w.setScreenDimensions({sw}, {sh});'
-        )
-        scd = values.get('screenColorDepth')
-        if scd:
-            lines.append(
-                f'  if (typeof w.setScreenColorDepth === "function") w.setScreenColorDepth({scd});'
-            )
-
-    # Timezone — only call setTimezone() when we have an explicit value.
-    # Without this, the C++ MaskConfig fallback (from CAMOU_CONFIG set by geoip
-    # in launch_options) handles timezone for both main thread and workers via
-    # SetNewDocument() and TimezoneManager::GetTimezone().
-    # The old fallback read system TZ and poisoned RoverfoxStorageManager,
-    # preventing MaskConfig from ever being consulted.
-    tz = values.get('timezone')
-    if tz:
-        lines.append(
-            f'  if (typeof w.setTimezone === "function") w.setTimezone({_json.dumps(tz)});'
-        )
-
-    # WebRTC IP
-    ip = values.get('webrtcIP')
-    if ip:
-        lines.append(
-            f'  if (typeof w.setWebRTCIPv4 === "function") w.setWebRTCIPv4({_json.dumps(ip)});'
-        )
-    else:
-        lines.append(
-            '  if (typeof w.setWebRTCIPv4 === "function") w.setWebRTCIPv4("");'
-        )
-
-    # Font list (comma-separated)
-    font_list = values.get('fontList')
-    if font_list and len(font_list) > 0:
-        joined = ','.join(font_list)
-        lines.append(
-            f'  if (typeof w.setFontList === "function") w.setFontList({_json.dumps(joined)});'
-        )
-
-    # Speech voices (comma-separated names). config['voices'] holds MaskConfig
-    # voice objects; extract the display name from each (tolerating a legacy
-    # list of plain name strings).
-    voices = values.get('speechVoices')
-    if voices and len(voices) > 0:
-        names = [v['name'] if isinstance(v, dict) else v for v in voices]
-        joined = ','.join(names)
-        lines.append(
-            f'  if (typeof w.setSpeechVoices === "function") w.setSpeechVoices({_json.dumps(joined)});'
-        )
-
-    lines.append('})();')
-    return '\n'.join(lines)
-
-
 def generate_context_fingerprint(
     preset: Optional[Dict] = None,
     os: Optional[str] = None,
@@ -689,20 +607,20 @@ def generate_context_fingerprint(
 ) -> Dict[str, Any]:
     """
     Generate fingerprint values for a single per-context identity.
-    Returns a dict with init_script (JS string) and context_options (Playwright options).
+    Returns the native fingerprint config and standard Playwright context options.
 
     By default, uses BrowserForge for infinite unique synthetic fingerprints.
     Pass a preset dict to use a real fingerprint preset instead.
 
     Parameters:
         timezone: IANA timezone string (e.g. 'Europe/London'). When provided,
-            injected into config before init_script generation. Takes priority
+            injected into config before native context registration. Takes priority
             over any timezone from the preset.
         locale: BCP-47 locale string (e.g. 'en-GB'). When provided, parsed via
             normalize_locale() and injected into config. Also sets
             context_options['locale'] for Playwright.
         config_overrides: Dict of CAMOU_CONFIG keys to override after config
-            is built but before init_script is rendered. Useful for disabling
+            is built but before native context registration. Useful for disabling
             perturbation (e.g. {'fonts:spacing_seed': 0}).
     """
     if preset is not None:
@@ -715,6 +633,16 @@ def generate_context_fingerprint(
         # Fall back to BrowserForge synthetic generation
         fp = generate_fingerprint(os=os)
         config = from_browserforge(fp, ff_version)
+
+        platform = config.get('navigator.platform', '')
+        target_os = (
+            'win' if platform == 'Win32'
+            else 'lin' if 'Linux' in platform or 'linux' in platform
+            else 'mac'
+        )
+        fix_navigator_arch(config, target_os)
+        fix_screen_no_taskbar(config, target_os)
+        clamp_window_dimensions(config)
 
         # Add seeds (BrowserForge doesn't generate these)
         config.setdefault('fonts:spacing_seed', randint(1, 4_294_967_295))  # nosec
@@ -800,32 +728,24 @@ def generate_context_fingerprint(
         config['navigator.language'] = parsed.as_string
         if parsed.script:
             config['locale:script'] = parsed.script
+    if webrtc_ip:
+        config['webrtc:ipv4'] = webrtc_ip
 
-    # Apply caller overrides before rendering init_script
+    # Apply caller overrides before native context registration
     if config_overrides:
         config.update(config_overrides)
 
-    # Build the values dict for the init script (works for both paths)
-    init_values: Dict[str, Any] = {
-        'fontSpacingSeed': config.get('fonts:spacing_seed'),
-        'audioFingerprintSeed': config.get('audio:seed'),
-        'canvasSeed': config.get('canvas:seed'),
-        'navigatorPlatform': nav.get('platform'),
-        'navigatorOscpu': config.get('navigator.oscpu'),
-        'navigatorUserAgent': config.get('navigator.userAgent'),
-        'hardwareConcurrency': nav.get('hardwareConcurrency') or config.get('navigator.hardwareConcurrency'),
-        'webglVendor': webgl.get('unmaskedVendor'),
-        'webglRenderer': webgl.get('unmaskedRenderer'),
-        'screenWidth': screen.get('width'),
-        'screenHeight': screen.get('height'),
-        'screenColorDepth': screen.get('colorDepth'),
-        'timezone': preset.get('timezone') if isinstance(preset.get('timezone'), str) else config.get('timezone'),
-        'fontList': config.get('fonts'),
-        'speechVoices': config.get('voices'),
-        'webrtcIP': webrtc_ip or '',
-    }
-
-    init_script = _build_init_script(init_values)
+    identity = normalize_identity(
+        config,
+        explicit_keys=set(config_overrides or ()),
+        sources={
+            key: IdentitySource.PRESET
+            if preset is not None
+            else IdentitySource.GENERATED
+            for key in config
+        },
+    )
+    validate_identity(identity)
 
     # Playwright context options that must be set at context creation
     context_options: Dict[str, Any] = {}
@@ -852,11 +772,42 @@ def generate_context_fingerprint(
         context_options['locale'] = nav_lang
 
     return {
-        'init_script': init_script,
         'context_options': context_options,
         'config': config,
         'preset': preset,
     }
+
+
+def generate_context_identity(
+    preset: Optional[Dict] = None,
+    os: Optional[str] = None,
+    ff_version: Optional[str] = None,
+    webrtc_ip: Optional[str] = None,
+    timezone: Optional[str] = None,
+    locale: Optional[str] = None,
+    config_overrides: Optional[Dict[str, Any]] = None,
+) -> CanonicalIdentity:
+    fingerprint = generate_context_fingerprint(
+        preset=preset,
+        os=os,
+        ff_version=ff_version,
+        webrtc_ip=webrtc_ip,
+        timezone=timezone,
+        locale=locale,
+        config_overrides=config_overrides,
+    )
+    identity = normalize_identity(
+        fingerprint['config'],
+        explicit_keys=set(config_overrides or ()),
+        sources={
+            key: IdentitySource.PRESET
+            if preset is not None
+            else IdentitySource.GENERATED
+            for key in fingerprint['config']
+        },
+    )
+    validate_identity(identity)
+    return identity
 
 
 @dataclass

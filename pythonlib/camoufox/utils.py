@@ -29,6 +29,12 @@ from .pkgman import OS_NAME, get_path, installed_verstr, launch_path
 from .virtdisplay import VirtualDisplay
 from ._warnings import LeakWarning
 from .webgl import sample_webgl
+from .coherence import (
+    CanonicalIdentity,
+    IdentitySource,
+    normalize_identity,
+    validate_identity,
+)
 
 ListOrString: TypeAlias = Union[Tuple[str, ...], List[str], str]
 
@@ -159,6 +165,24 @@ def validate_config(config_map: Dict[str, str], path: Optional[Path] = None) -> 
             raise InvalidPropertyType(
                 f"Invalid type for property {key}. Expected {expected_type}, got {type(value).__name__}"
             )
+
+
+def validate_config_coherence(
+    config_map: Dict[str, Any],
+    explicit_keys: set[str] | frozenset[str],
+) -> CanonicalIdentity:
+    identity = normalize_identity(
+        config_map,
+        explicit_keys=explicit_keys,
+        sources={
+            key: IdentitySource.USER
+            if key in explicit_keys
+            else IdentitySource.GENERATED
+            for key in config_map
+        },
+    )
+    validate_identity(identity)
+    return identity
 
 
 def validate_type(value: Any, expected_type: str) -> bool:
@@ -587,6 +611,7 @@ def launch_options(
     # Build the config
     if config is None:
         config = {}
+    explicit_config_keys = set(config)
 
     # Set default values for optional arguments
     if headless is None:
@@ -826,6 +851,7 @@ def launch_options(
         pprint(config)
 
     # Validate the config
+    validate_config_coherence(config, explicit_keys=explicit_config_keys)
     validate_config(config, path=executable_path)
 
     # Prepare environment variables to pass to Camoufox

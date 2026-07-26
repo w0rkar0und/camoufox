@@ -973,6 +973,15 @@ function fromProtocolForcedColors(forcedColors) {
   throw new Error('Unknown forced colors: ' + forcedColors);
 }
 
+function deepFreeze(value) {
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value))
+      deepFreeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 class BrowserContext {
   constructor(registry, browserContextId, removeOnDetach) {
     this._registry = registry;
@@ -1007,12 +1016,33 @@ class BrowserContext {
     this.reducedMotion = 'none';
     this.contrast = 'none';
     this.videoRecordingOptions = undefined;
+    this.contextFingerprint = null;
     this.crossProcessCookie = {
       initScripts: [],
       bindings: [],
       settings: {},
     };
     this.pages = new Set();
+  }
+
+  setContextFingerprint(fingerprint) {
+    if (this.contextFingerprint !== null)
+      throw new Error('Context fingerprint already set');
+    if (this.pages.size)
+      throw new Error('Context fingerprint locked after target creation');
+    if (!fingerprint || typeof fingerprint !== 'object' || Array.isArray(fingerprint))
+      throw new Error('Context fingerprint must be an object');
+
+    this.contextFingerprint = deepFreeze(
+      JSON.parse(JSON.stringify(fingerprint))
+    );
+    this.crossProcessCookie.settings.camoufoxFingerprint = this.contextFingerprint;
+    this._updateCrossProcessCookie();
+    Services.ppmm.sharedData.set(
+      'juggler:context-fingerprint-' + this.userContextId,
+      this.contextFingerprint
+    );
+    Services.ppmm.sharedData.flush();
   }
 
   _updateCrossProcessCookie() {
@@ -1062,6 +1092,13 @@ class BrowserContext {
     }
     this._registry._browserContextIdToBrowserContext.delete(this.browserContextId);
     this._registry._userContextIdToBrowserContext.delete(this.userContextId);
+    Services.ppmm.sharedData.delete(
+      'juggler:context-fingerprint-' + this.userContextId
+    );
+    Services.ppmm.sharedData.delete(
+      'juggler:context-cookie-' + this.userContextId
+    );
+    Services.ppmm.sharedData.flush();
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
   }
 

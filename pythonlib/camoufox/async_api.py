@@ -1,5 +1,6 @@
 import asyncio
 import json as _json
+import tempfile
 import urllib.request
 from functools import partial
 from typing import Any, Dict, List, Optional, Union, overload
@@ -16,6 +17,12 @@ from typing_extensions import Literal
 from camoufox.virtdisplay import VirtualDisplay
 
 from .fingerprints import generate_context_fingerprint
+from .context_config import (
+    ContextRegistry,
+    async_start_with_driver_hook,
+    bind_context_registry,
+    get_context_registry,
+)
 from .utils import (
     async_attach_vd,
     attach_no_viewport_default,
@@ -34,16 +41,25 @@ class AsyncCamoufox(PlaywrightContextManager):
         super().__init__()
         self.launch_options = launch_options
         self.browser: Optional[Union[Browser, BrowserContext]] = None
+        self._context_tempdir = tempfile.TemporaryDirectory(
+            prefix="camoufox-context-"
+        )
+        self._context_registry = ContextRegistry(self._context_tempdir.name)
 
     async def __aenter__(self) -> Union[Browser, BrowserContext]:
-        _playwright = await super().__aenter__()
         try:
+            _playwright = await async_start_with_driver_hook(
+                self._context_registry,
+                super().__aenter__,
+            )
             self.browser = await AsyncNewBrowser(_playwright, **self.launch_options)
+            bind_context_registry(self.browser, self._context_registry)
         except BaseException as e:
             # Any launch failure (InvalidProxy, missing browser, bad options, ...)
             # must tear down the playwright session started above so the driver
             # process/connection is not leaked.
             await super().__aexit__(type(e), e, e.__traceback__)
+            self._context_tempdir.cleanup()
             raise
         return self.browser
 
@@ -54,7 +70,10 @@ class AsyncCamoufox(PlaywrightContextManager):
             if self.browser:
                 await self.browser.close()
         finally:
-            await super().__aexit__(*args)
+            try:
+                await super().__aexit__(*args)
+            finally:
+                self._context_tempdir.cleanup()
 
 
 @overload
@@ -169,9 +188,10 @@ async def AsyncNewContext(
     """
     Creates a new browser context with a unique fingerprint identity.
 
-    Each context gets its own real fingerprint preset (navigator, screen, WebGL, fonts, etc.)
-    with unique seeds for audio, canvas, and font spacing noise. All values are applied
-    via addInitScript so they self-destruct before page scripts can detect them.
+    Each context gets its own real fingerprint preset (navigator, screen, WebGL,
+    fonts, etc.) with unique seeds for audio, canvas, and font spacing noise.
+    Values are installed through Camoufox's privileged Juggler channel before the
+    first page is created.
 
     Parameters:
         browser: A Browser instance from AsyncNewBrowser or AsyncCamoufox.
@@ -204,6 +224,15 @@ async def AsyncNewContext(
         opts['geolocation'] = geolocation
         opts.setdefault('permissions', ['geolocation'])
 
-    context = await browser.new_context(**opts)
-    await context.add_init_script(fp['init_script'])
-    return context
+    registry = get_context_registry(browser)
+    timezone_id = opts.get('timezone_id')
+    token = registry.register(
+        fingerprint=fp['config'],
+        timezone_id=timezone_id,
+    )
+    opts['timezone_id'] = token
+    try:
+        return await browser.new_context(**opts)
+    except BaseException:
+        registry.discard(token)
+        raise

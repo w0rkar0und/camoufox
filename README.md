@@ -318,16 +318,16 @@ async with AsyncCamoufox() as browser:
 
 [[Installation & usage](https://camoufox.com/python/)]
 
-### Making Full use of Hardware Spoofing
+### Per-context Fingerprints and Hardware Spoofing
 
-For stable releases, you should always use the main [`camoufox`](https://pypi.org/project/camoufox/) pip package. However, if you want to make use of per-context fingerprints and hardware spoofing, use the [`cloverlabs-camoufox`](https://pypi.org/project/cloverlabs-camoufox/) package. This package is updated with each releases, whereas the official package is released on delay.
-
-Make sure you are using a virtual env to avoid conflicts between the two packages.
+The Python package supports isolated native fingerprints for multiple contexts
+in one browser process. Use `NewContext` or `AsyncNewContext`; fingerprint
+configuration is applied by privileged browser code before page scripts run.
 
 **Installation**
 
 ```bash
-pip install cloverlabs-camoufox
+pip install camoufox
 ```
 
 **Fetch the latest prerelease browser** (recommended for newest patches)
@@ -338,13 +338,19 @@ python -m camoufox set official/prerelease
 python -m camoufox fetch
 ```
 
-**Usage** — the API is identical to the upstream package:
+**Usage**
 
 ```python
-from camoufox.sync_api import Camoufox
+from camoufox.sync_api import Camoufox, NewContext
 
 with Camoufox() as browser:
-    page = browser.new_page()
+    context = NewContext(
+        browser,
+        os="macos",
+        timezone="America/New_York",
+        webrtc_ipv4="203.0.113.10",
+    )
+    page = context.new_page()
     page.goto("https://example.com")
 ```
 

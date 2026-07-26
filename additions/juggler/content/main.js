@@ -20,7 +20,57 @@ const helper = new Helper();
 export function initialize(browsingContext, docShell) {
   const data = { channel: undefined, pageAgent: undefined, frameTree: undefined, failedToOverrideTimezone: false };
 
+  const applyCamoufoxFingerprint = (fingerprint) => {
+    if (!fingerprint || typeof fingerprint !== 'object')
+      return;
+    const window = docShell.domWindow;
+    const call = (name, ...args) => {
+      if (args.some(value => value === undefined || value === null))
+        return;
+      if (typeof window[name] === 'function')
+        window[name](...args);
+    };
+
+    call('setFontSpacingSeed', fingerprint['fonts:spacing_seed']);
+    call('setAudioFingerprintSeed', fingerprint['audio:seed']);
+    call('setCanvasSeed', fingerprint['canvas:seed']);
+    call('setNavigatorPlatform', fingerprint['navigator.platform']);
+    call('setNavigatorOscpu', fingerprint['navigator.oscpu']);
+    call('setNavigatorUserAgent', fingerprint['navigator.userAgent']);
+    call(
+      'setNavigatorHardwareConcurrency',
+      fingerprint['navigator.hardwareConcurrency']
+    );
+    call('setWebGLVendor', fingerprint['webGl:vendor']);
+    call('setWebGLRenderer', fingerprint['webGl:renderer']);
+
+    if (fingerprint['screen.width'] && fingerprint['screen.height']) {
+      call(
+        'setScreenDimensions',
+        fingerprint['screen.width'],
+        fingerprint['screen.height']
+      );
+    }
+    if (fingerprint['screen.colorDepth'])
+      call('setScreenColorDepth', fingerprint['screen.colorDepth']);
+    if (fingerprint.timezone)
+      call('setTimezone', fingerprint.timezone);
+    call('setWebRTCIPv4', fingerprint['webrtc:ipv4'] || '');
+
+    if (fingerprint.fonts?.length)
+      call('setFontList', fingerprint.fonts.join(','));
+    if (fingerprint.voices?.length) {
+      const names = fingerprint.voices.map(
+        voice => typeof voice === 'string' ? voice : voice.name
+      );
+      call('setSpeechVoices', names.join(','));
+    }
+  };
+
   const applySetting = {
+    camoufoxFingerprint: (fingerprint) => {
+      applyCamoufoxFingerprint(fingerprint);
+    },
     geolocation: (geolocation) => {
       if (geolocation) {
         browsingContext.setGeolocationServiceOverride({

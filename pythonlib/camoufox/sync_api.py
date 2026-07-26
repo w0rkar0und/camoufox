@@ -1,4 +1,5 @@
 import json as _json
+import tempfile
 import urllib.request
 from typing import Any, Dict, List, Optional, Union, overload
 from urllib.parse import urlparse
@@ -14,6 +15,12 @@ from typing_extensions import Literal
 from camoufox.virtdisplay import VirtualDisplay
 
 from .fingerprints import generate_context_fingerprint
+from .context_config import (
+    ContextRegistry,
+    bind_context_registry,
+    get_context_registry,
+    start_with_driver_hook,
+)
 from .utils import (
     attach_no_viewport_default,
     launch_options,
@@ -32,11 +39,19 @@ class Camoufox(PlaywrightContextManager):
         super().__init__()
         self.launch_options = launch_options
         self.browser: Optional[Union[Browser, BrowserContext]] = None
+        self._context_tempdir = tempfile.TemporaryDirectory(
+            prefix="camoufox-context-"
+        )
+        self._context_registry = ContextRegistry(self._context_tempdir.name)
 
     def __enter__(self) -> Union[Browser, BrowserContext]:
-        super().__enter__()
         try:
-            self.browser = NewBrowser(self._playwright, **self.launch_options)
+            playwright = start_with_driver_hook(
+                self._context_registry,
+                super().__enter__,
+            )
+            self.browser = NewBrowser(playwright, **self.launch_options)
+            bind_context_registry(self.browser, self._context_registry)
         except BaseException as e:
             # Any launch failure (InvalidProxy, missing browser, bad options, ...)
             # must tear down the playwright session started above. Leaking it leaves
@@ -44,6 +59,7 @@ class Camoufox(PlaywrightContextManager):
             # Camoufox/Playwright start in this thread fails with "Sync API inside
             # the asyncio loop" until the process restarts (#82).
             super().__exit__(type(e), e, e.__traceback__)
+            self._context_tempdir.cleanup()
             raise
         return self.browser
 
@@ -56,7 +72,10 @@ class Camoufox(PlaywrightContextManager):
             if self.browser:
                 self.browser.close()
         finally:
-            super().__exit__(*args)
+            try:
+                super().__exit__(*args)
+            finally:
+                self._context_tempdir.cleanup()
 
 
 @overload
@@ -164,9 +183,9 @@ def NewContext(
     """
     Creates a new browser context with a unique fingerprint identity.
 
-    Each context gets its own real fingerprint preset
-    with unique seeds for audio, canvas, and font spacing noise. All values are applied
-    via addInitScript so they self-destruct before page scripts can detect them.
+    Each context gets its own real fingerprint preset with unique seeds for audio,
+    canvas, and font spacing noise. Values are installed through Camoufox's privileged
+    Juggler channel before the first page is created.
 
     Parameters:
         browser: A Browser instance from NewBrowser or Camoufox.
@@ -196,6 +215,15 @@ def NewContext(
         opts['geolocation'] = geolocation
         opts.setdefault('permissions', ['geolocation'])
 
-    context = browser.new_context(**opts)
-    context.add_init_script(fp['init_script'])
-    return context
+    registry = get_context_registry(browser)
+    timezone_id = opts.get('timezone_id')
+    token = registry.register(
+        fingerprint=fp['config'],
+        timezone_id=timezone_id,
+    )
+    opts['timezone_id'] = token
+    try:
+        return browser.new_context(**opts)
+    except BaseException:
+        registry.discard(token)
+        raise

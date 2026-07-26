@@ -267,6 +267,12 @@ const Browser = {
         browserContextId: t.String,
       },
     },
+    'setContextFingerprint': {
+      params: {
+        browserContextId: t.String,
+        fingerprint: t.Any,
+      },
+    },
     'newPage': {
       params: {
         browserContextId: t.Optional(t.String),

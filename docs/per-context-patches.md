@@ -21,9 +21,9 @@ Camoufox spoofs fingerprints globally via `CAMOU_CONFIG` — every browser conte
 - `geolocation-spoofing.patch` — updated for Firefox 146, fixed malformed hunks and moz.build line offsets
 - `locale-spoofing.patch` — updated for Firefox 146 compatibility
 
-## Quick Reference
+## Native Property Coverage
 
-| Function | Patch | What it controls |
+| Internal setter | Patch | What it controls |
 |----------|-------|-----------------|
 | `window.setFontSpacingSeed(seed)` | `anti-font-fingerprinting.patch` | Canvas `measureText()` letter spacing |
 | `window.setAudioFingerprintSeed(seed)` | `audio-fingerprint-manager.patch` | Audio buffer/analyser fingerprint hash |
@@ -42,125 +42,45 @@ Camoufox spoofs fingerprints globally via `CAMOU_CONFIG` — every browser conte
 | `window.setFontList(fonts)` | `font-list-spoofing.patch` | Which fonts appear "installed" to fingerprinters |
 | `window.setSpeechVoices(voices)` | `speech-voices-spoofing.patch` | `speechSynthesis.getVoices()` filtering |
 
-All 16 functions **self-destruct after the first call** — page JavaScript cannot detect them via `typeof window.setTimezone`.
+These setters are implementation details. Camoufox invokes them from
+privileged Juggler code before page initialization, and each setter
+self-destructs after the first call. Applications should use `NewContext` or
+`AsyncNewContext`, not call these functions from page JavaScript.
 
 ---
 
 ## How to Use with Playwright
 
-The recommended pattern is `context.addInitScript()`, which runs before any page scripts on every new page, tab, or navigation:
+Use the Camoufox context factories. They validate identity coherence, create a
+private single-use configuration payload, and apply it through the browser's
+privileged Juggler protocol before page scripts run.
 
-```javascript
-const { firefox } = require('playwright');
+```python
+from camoufox.sync_api import Camoufox, NewContext
 
-const browser = await firefox.launch({
-  executablePath: '/path/to/camoufox',
-});
+with Camoufox() as browser:
+    new_york = NewContext(
+        browser,
+        os="macos",
+        timezone="America/New_York",
+        webrtc_ipv4="203.0.113.10",
+    )
+    tokyo = NewContext(
+        browser,
+        os="macos",
+        timezone="Asia/Tokyo",
+        webrtc_ipv4="203.0.113.20",
+    )
 
-const context = await browser.newContext({
-  viewport: { width: 1280, height: 720 },
-});
-
-// Apply fingerprints via addInitScript — fires on every new page automatically
-await context.addInitScript((values) => {
-  const w = window;
-
-  if (typeof w.setFontSpacingSeed === 'function') {
-    w.setFontSpacingSeed(values.fontSpacingSeed);
-  }
-  if (typeof w.setAudioFingerprintSeed === 'function') {
-    w.setAudioFingerprintSeed(values.audioFingerprintSeed);
-  }
-  if (typeof w.setTimezone === 'function') {
-    w.setTimezone(values.timezone);
-  }
-  if (typeof w.setScreenDimensions === 'function') {
-    w.setScreenDimensions(values.screenWidth, values.screenHeight);
-  }
-  if (typeof w.setScreenColorDepth === 'function') {
-    w.setScreenColorDepth(values.screenColorDepth);
-  }
-  if (typeof w.setWebRTCIPv4 === 'function') {
-    w.setWebRTCIPv4(values.webrtcIPv4);
-  }
-  if (typeof w.setNavigatorPlatform === 'function') {
-    w.setNavigatorPlatform(values.navigatorPlatform);
-  }
-  if (typeof w.setNavigatorOscpu === 'function') {
-    w.setNavigatorOscpu(values.navigatorOscpu);
-  }
-  if (typeof w.setNavigatorHardwareConcurrency === 'function') {
-    w.setNavigatorHardwareConcurrency(values.hardwareConcurrency);
-  }
-  if (typeof w.setNavigatorUserAgent === 'function') {
-    w.setNavigatorUserAgent(values.userAgent);
-  }
-  if (typeof w.setWebGLVendor === 'function') {
-    w.setWebGLVendor(values.webglVendor);
-  }
-  if (typeof w.setWebGLRenderer === 'function') {
-    w.setWebGLRenderer(values.webglRenderer);
-  }
-  if (typeof w.setCanvasSeed === 'function') {
-    w.setCanvasSeed(values.canvasSeed);
-  }
-  if (values.fontList && values.fontList.length > 0 && typeof w.setFontList === 'function') {
-    w.setFontList(values.fontList.join(','));
-  }
-  if (values.speechVoices && typeof w.setSpeechVoices === 'function') {
-    w.setSpeechVoices(values.speechVoices);
-  }
-}, {
-  fontSpacingSeed: 12345678,
-  audioFingerprintSeed: 87654321,
-  timezone: 'America/New_York',
-  screenWidth: 1920,
-  screenHeight: 1080,
-  screenColorDepth: 24,
-  webrtcIPv4: '203.0.113.1',  // your proxy IP
-  navigatorPlatform: 'MacIntel',
-  navigatorOscpu: 'Intel Mac OS X 10.15',
-  hardwareConcurrency: 8,
-  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0',
-  webglVendor: 'Intel Inc.',
-  webglRenderer: 'Intel Iris OpenGL Engine',
-  canvasSeed: 55555555,
-  fontList: ['Arial', 'Helvetica', 'Georgia', 'Courier New', 'Verdana', 'Times New Roman'],
-  speechVoices: 'Microsoft David,Microsoft Zira,Google US English',
-});
-
-const page = await context.newPage();
-await page.goto('https://example.com');
-// Fingerprints are already applied. Functions are already self-destructed.
+    page_a = new_york.new_page()
+    page_b = tokyo.new_page()
 ```
 
-**Why `addInitScript`?** Each `window.setXxx()` function self-destructs after the first call. On new tabs or navigations, Camoufox recreates the functions, and the init script calls them again before any page scripts can run. This ensures fingerprints are always applied and functions are never visible to website code.
-
-**Why `typeof` guards?** The init script runs on every page load. If Camoufox is ever used without these patches (e.g. vanilla build), the guards prevent `ReferenceError`. They also handle the case where the function was already called and self-destructed.
-
-### Running Multiple Isolated Contexts
-
-```javascript
-// Context A — appears as a New York user with Intel GPU
-const ctxA = await browser.newContext();
-await ctxA.addInitScript((v) => {
-  if (typeof window.setTimezone === 'function') window.setTimezone(v.tz);
-  if (typeof window.setAudioFingerprintSeed === 'function') window.setAudioFingerprintSeed(v.audio);
-  if (typeof window.setScreenDimensions === 'function') window.setScreenDimensions(v.sw, v.sh);
-  if (typeof window.setCanvasSeed === 'function') window.setCanvasSeed(v.canvas);
-  if (typeof window.setWebGLRenderer === 'function') window.setWebGLRenderer(v.gpu);
-}, { tz: 'America/New_York', audio: 11111, sw: 1920, sh: 1080, canvas: 44444, gpu: 'Intel Iris OpenGL Engine' });
-
-// Context B — appears as a Tokyo user with Apple GPU (fully isolated from A)
-const ctxB = await browser.newContext();
-await ctxB.addInitScript((v) => {
-  if (typeof window.setTimezone === 'function') window.setTimezone(v.tz);
-  if (typeof window.setAudioFingerprintSeed === 'function') window.setAudioFingerprintSeed(v.audio);
-  if (typeof window.setScreenDimensions === 'function') window.setScreenDimensions(v.sw, v.sh);
-  if (typeof window.setCanvasSeed === 'function') window.setCanvasSeed(v.canvas);
-  if (typeof window.setWebGLRenderer === 'function') window.setWebGLRenderer(v.gpu);
-}, { tz: 'Asia/Tokyo', audio: 99999, sw: 2560, sh: 1440, canvas: 88888, gpu: 'Apple M1' });
-```
+The async equivalent is `await AsyncNewContext(browser, ...)`. Direct
+`browser.new_context()` calls continue to work, but do not install an
+independent native fingerprint. JavaScript `addInitScript` fingerprint
+injection is intentionally unsupported because it exposes a page-world
+configuration path and can run too late for worker and realm initialization.
 
 ---
 
@@ -171,12 +91,12 @@ await ctxB.addInitScript((v) => {
 All patches share `RoverfoxStorageManager`, a thread-safe C++ key-value store keyed by `userContextId`. Each Playwright context gets a unique `userContextId` via Firefox's container identity system.
 
 **Write path:**
-1. `window.setXxx()` is called on a page
-2. The function resolves `userContextId` from the window's `BrowsingContext`
-3. The value is stored in RoverfoxStorageManager's local HashMap cache (thread-safe `nsTHashMap` protected by `Mutex`)
-4. The value is also written to Firefox Preferences (`Preferences::SetCString`) with a `roverfox.s.` prefix — all value types (uint32, bool, string) are serialized as CString internally
-5. In content processes, values are sent to the parent (browser) process via sync IPC (`SendRoverfoxStoragePut`)
-6. Some patches also store the value under ucid=0 as a global fallback — this ensures workers that cannot resolve a specific `userContextId` can still read the value. Patches with ucid=0 fallback: **audio**, **canvas**, **navigator** (all 4 functions), **timezone**, **webgl**. Patches without: font-spacing, screen, font-list, speech-voices, webrtc-ip
+1. Python validates the canonical identity and writes a private, single-use token payload.
+2. The Playwright driver consumes the token while creating the browser context and sends `Browser.setContextFingerprint`.
+3. Juggler associates the immutable configuration with the new `userContextId`.
+4. Privileged content code invokes the native setters before page initialization; no page-authored or injected JavaScript transports the fingerprint.
+5. Each setter writes to RoverfoxStorageManager's local cache and Firefox Preferences.
+6. Content-process writes are synchronized to the parent via IPC for worker and process propagation.
 
 **Read path (3-tier fallback):**
 1. **Local cache** — in-process `nsTHashMap` protected by `Mutex` (fastest, same-process reads)
@@ -614,7 +534,10 @@ bundle/
 
 ## Python Library Changes
 
-The Camoufox Python package (`pythonlib/`) generates fingerprints for both `NewBrowser` (global CAMOU_CONFIG) and `NewContext` (per-context init script). **BrowserForge is the default for both paths.** Real fingerprint presets are available as an opt-in alternative.
+The Camoufox Python package (`pythonlib/`) generates fingerprints for both
+`NewBrowser` (global `CAMOU_CONFIG`) and `NewContext` (native per-context
+configuration). **BrowserForge is the default for both paths.** Real
+fingerprint presets are available as an opt-in alternative.
 
 ### Fingerprint Source Priority
 
@@ -659,20 +582,29 @@ bundles are shipped in the wheel.
 | Font spacing seed | `randint(1, 2^32-1)` | Excludes 0 (0 = no-op in C++) |
 | Audio seed | `randint(1, 2^32-1)` | Excludes 0 |
 | Canvas seed | `randint(1, 2^32-1)` | Excludes 0 |
-| Timezone | From preset, or Intl.DateTimeFormat fallback in init script | NewBrowser: from preset or geolocation detection. NewContext: preset or browser default. |
+| Timezone | Preset, geolocation, browser default, or explicit parameter | Transported with the native context configuration; never derived in page JavaScript. |
 | Speech voices | `_generate_random_voice_subset()` | Random 40-80% of OS voices. Essential voices always included. macOS: 6 essentials + random subset of ~184. Windows: all voices (too few to subset). Linux: empty (no native voices). NOT from presets — generated fresh per call. |
-| WebRTC IP | Not set by default | User sets via `window.setWebRTCIPv4()`. NewContext init script defaults to empty string `""` |
+| WebRTC IP | Explicit `webrtc_ipv4` / `webrtc_ipv6` parameter | Applied natively for the context; omitted when not supplied. |
 | Geolocation | User parameter or geoip detection | Via Playwright `context.setGeolocation()` |
 
 ### Key Files
 
 **`fingerprints.py`** — Per-context fingerprint generation:
-- `generate_context_fingerprint()` — main API. Returns `{init_script, context_options, config, preset}`
+- `generate_context_fingerprint()` — main API. Returns `{context_options, config, preset}`
 - `from_preset()` — converts real preset to CAMOU_CONFIG format
 - `from_browserforge()` — converts BrowserForge Fingerprint to CAMOU_CONFIG using `browserforge.yml` mappings
-- `_build_init_script()` — generates JavaScript IIFE calling 15 `window.setXxx()` functions with `typeof` guards (`setWebRTCIPv6` is not included — IPv6 is optional and rarely set)
 - `_generate_random_font_subset()` — unique random font subset per call (Fisher-Yates, essential + marker fonts always included)
 - `_generate_random_voice_subset()` — unique random voice subset per call (essential voices always included, OS-aware)
+
+**`coherence.py`** — Canonical identity normalization and cross-signal
+validation for OS, Firefox version, locale, geometry, and WebRTC address
+families.
+
+**`context_config.py` and `playwright_hook.js`** — Secure one-shot context
+payload transport and fail-closed Playwright driver integration.
+
+**`context-coverage.json`** — Machine-readable inventory of all properties
+that must be applied through the privileged native path.
 
 **`utils.py`** — Global browser launch configuration:
 - `launch_options()` — builds CAMOU_CONFIG env var, Playwright args, and Firefox prefs
