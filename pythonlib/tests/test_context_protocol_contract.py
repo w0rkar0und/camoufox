@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 
 REPOSITORY_ROOT = Path(__file__).parents[2]
@@ -64,3 +65,33 @@ def test_juggler_applies_fingerprint_through_privileged_native_setters():
         "setSpeechVoices",
     ):
         assert setter in content
+
+
+def test_native_context_coverage_manifest_matches_juggler_setters():
+    manifest_path = (
+        REPOSITORY_ROOT / "pythonlib/camoufox/context-coverage.json"
+    )
+    manifest = json.loads(manifest_path.read_text())
+    content = _source("additions/juggler/content/main.js")
+
+    assert set(manifest) == {
+        "fonts:spacing_seed",
+        "audio:seed",
+        "canvas:seed",
+        "navigator.platform",
+        "navigator.oscpu",
+        "navigator.userAgent",
+        "navigator.hardwareConcurrency",
+        "webGl:vendor",
+        "webGl:renderer",
+        "screen.width",
+        "screen.height",
+        "screen.colorDepth",
+        "timezone",
+        "webrtc:ipv4",
+        "fonts",
+        "voices",
+    }
+    assert all(entry["native"] is True for entry in manifest.values())
+    for entry in manifest.values():
+        assert entry["setter"] in content

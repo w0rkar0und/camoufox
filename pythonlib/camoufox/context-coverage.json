@@ -1,0 +1,66 @@
+{
+  "fonts:spacing_seed": {
+    "native": true,
+    "setter": "setFontSpacingSeed"
+  },
+  "audio:seed": {
+    "native": true,
+    "setter": "setAudioFingerprintSeed"
+  },
+  "canvas:seed": {
+    "native": true,
+    "setter": "setCanvasSeed"
+  },
+  "navigator.platform": {
+    "native": true,
+    "setter": "setNavigatorPlatform"
+  },
+  "navigator.oscpu": {
+    "native": true,
+    "setter": "setNavigatorOscpu"
+  },
+  "navigator.userAgent": {
+    "native": true,
+    "setter": "setNavigatorUserAgent"
+  },
+  "navigator.hardwareConcurrency": {
+    "native": true,
+    "setter": "setNavigatorHardwareConcurrency"
+  },
+  "webGl:vendor": {
+    "native": true,
+    "setter": "setWebGLVendor"
+  },
+  "webGl:renderer": {
+    "native": true,
+    "setter": "setWebGLRenderer"
+  },
+  "screen.width": {
+    "native": true,
+    "setter": "setScreenDimensions"
+  },
+  "screen.height": {
+    "native": true,
+    "setter": "setScreenDimensions"
+  },
+  "screen.colorDepth": {
+    "native": true,
+    "setter": "setScreenColorDepth"
+  },
+  "timezone": {
+    "native": true,
+    "setter": "setTimezone"
+  },
+  "webrtc:ipv4": {
+    "native": true,
+    "setter": "setWebRTCIPv4"
+  },
+  "fonts": {
+    "native": true,
+    "setter": "setFontList"
+  },
+  "voices": {
+    "native": true,
+    "setter": "setSpeechVoices"
+  }
+}

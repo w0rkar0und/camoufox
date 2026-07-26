@@ -183,9 +183,9 @@ def NewContext(
     """
     Creates a new browser context with a unique fingerprint identity.
 
-    Each context gets its own real fingerprint preset
-    with unique seeds for audio, canvas, and font spacing noise. All values are applied
-    via addInitScript so they self-destruct before page scripts can detect them.
+    Each context gets its own real fingerprint preset with unique seeds for audio,
+    canvas, and font spacing noise. Values are installed through Camoufox's privileged
+    Juggler channel before the first page is created.
 
     Parameters:
         browser: A Browser instance from NewBrowser or Camoufox.

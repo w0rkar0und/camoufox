@@ -1,6 +1,7 @@
 import asyncio
 
 import camoufox.sync_api as sync_api
+import camoufox.fingerprints as fingerprints
 import pytest
 from camoufox.async_api import AsyncNewContext
 from camoufox.context_config import (
@@ -175,3 +176,13 @@ def test_async_new_context_removes_payload_when_creation_fails(tmp_path):
 
     asyncio.run(run())
     assert list(tmp_path.glob("*.json")) == []
+
+
+def test_context_fingerprint_generation_has_no_page_script():
+    result = fingerprints.generate_context_fingerprint(
+        preset=_windows_preset(),
+        ff_version="152",
+    )
+
+    assert "init_script" not in result
+    assert not hasattr(fingerprints, "_build_init_script")
