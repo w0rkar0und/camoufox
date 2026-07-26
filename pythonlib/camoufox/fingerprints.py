@@ -14,6 +14,12 @@ from browserforge.fingerprints import (
 
 from camoufox.pkgman import load_yaml
 from camoufox.webgl import sample_webgl
+from camoufox.coherence import (
+    CanonicalIdentity,
+    IdentitySource,
+    normalize_identity,
+    validate_identity,
+)
 
 # Load the browserforge.yaml file
 BROWSERFORGE_DATA = load_yaml('browserforge.yml')
@@ -805,6 +811,18 @@ def generate_context_fingerprint(
     if config_overrides:
         config.update(config_overrides)
 
+    identity = normalize_identity(
+        config,
+        explicit_keys=set(config_overrides or ()),
+        sources={
+            key: IdentitySource.PRESET
+            if preset is not None
+            else IdentitySource.GENERATED
+            for key in config
+        },
+    )
+    validate_identity(identity)
+
     # Build the values dict for the init script (works for both paths)
     init_values: Dict[str, Any] = {
         'fontSpacingSeed': config.get('fonts:spacing_seed'),
@@ -857,6 +875,38 @@ def generate_context_fingerprint(
         'config': config,
         'preset': preset,
     }
+
+
+def generate_context_identity(
+    preset: Optional[Dict] = None,
+    os: Optional[str] = None,
+    ff_version: Optional[str] = None,
+    webrtc_ip: Optional[str] = None,
+    timezone: Optional[str] = None,
+    locale: Optional[str] = None,
+    config_overrides: Optional[Dict[str, Any]] = None,
+) -> CanonicalIdentity:
+    fingerprint = generate_context_fingerprint(
+        preset=preset,
+        os=os,
+        ff_version=ff_version,
+        webrtc_ip=webrtc_ip,
+        timezone=timezone,
+        locale=locale,
+        config_overrides=config_overrides,
+    )
+    identity = normalize_identity(
+        fingerprint['config'],
+        explicit_keys=set(config_overrides or ()),
+        sources={
+            key: IdentitySource.PRESET
+            if preset is not None
+            else IdentitySource.GENERATED
+            for key in fingerprint['config']
+        },
+    )
+    validate_identity(identity)
+    return identity
 
 
 @dataclass
