@@ -634,6 +634,16 @@ def generate_context_fingerprint(
         fp = generate_fingerprint(os=os)
         config = from_browserforge(fp, ff_version)
 
+        platform = config.get('navigator.platform', '')
+        target_os = (
+            'win' if platform == 'Win32'
+            else 'lin' if 'Linux' in platform or 'linux' in platform
+            else 'mac'
+        )
+        fix_navigator_arch(config, target_os)
+        fix_screen_no_taskbar(config, target_os)
+        clamp_window_dimensions(config)
+
         # Add seeds (BrowserForge doesn't generate these)
         config.setdefault('fonts:spacing_seed', randint(1, 4_294_967_295))  # nosec
         config.setdefault('audio:seed', randint(1, 4_294_967_295))  # nosec
