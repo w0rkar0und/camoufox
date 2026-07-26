@@ -806,6 +806,8 @@ def generate_context_fingerprint(
         config['navigator.language'] = parsed.as_string
         if parsed.script:
             config['locale:script'] = parsed.script
+    if webrtc_ip:
+        config['webrtc:ipv4'] = webrtc_ip
 
     # Apply caller overrides before rendering init_script
     if config_overrides:
